@@ -1,0 +1,18 @@
+# Requirements for ...
+
+# openai-priority-loadbalancer
+httpx
+
+# Test harness
+azure.identity
+openai
+
+# Building
+build
+twine
+
+# Testing
+coverage
+pylint
+pytest
+pytest-asyncio
