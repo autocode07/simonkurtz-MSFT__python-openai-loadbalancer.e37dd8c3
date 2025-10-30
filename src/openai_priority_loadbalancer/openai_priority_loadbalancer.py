@@ -103,11 +103,6 @@ class BaseLoadBalancer():
         soonest_backend = ""
         soonest_retry_after = datetime(MAXYEAR, 1, 1, tzinfo = timezone.utc)
 
-        for backend in self.backends:
-            if backend.is_throttling and backend.retry_after < soonest_retry_after:
-                soonest_retry_after = backend.retry_after
-                soonest_backend = backend.host
-
         if soonest_backend != "":
             # As the `int` cast truncates the decimal, we need to add 1 to the result to ensure that the delay is at least the number of seconds needed.
             delay = int((soonest_retry_after - datetime.now(timezone.utc)).total_seconds()) + 1
