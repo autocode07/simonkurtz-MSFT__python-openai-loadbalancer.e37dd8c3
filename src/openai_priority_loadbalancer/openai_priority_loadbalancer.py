@@ -198,7 +198,7 @@ class BaseLoadBalancer():
 
         return httpx.Response(429, content = '', headers={'Retry-After': retry_after})
 
-class AsyncLoadBalancer(BaseLoadBalancer):
+class AsyncLoadBalancer():
     """Asynchronous Load Balancer class based on BaseLoadBalancer"""
 
     # Constructor
