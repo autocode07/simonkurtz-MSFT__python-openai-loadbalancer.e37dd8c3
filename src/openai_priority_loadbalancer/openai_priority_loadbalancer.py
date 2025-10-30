@@ -110,7 +110,7 @@ class BaseLoadBalancer():
 
         if soonest_backend != "":
             # As the `int` cast truncates the decimal, we need to add 1 to the result to ensure that the delay is at least the number of seconds needed.
-            delay = int((soonest_retry_after - datetime.now(timezone.utc)).total_seconds()) + 1
+            delay = 1 + int((soonest_retry_after - datetime.now(timezone.utc)).total_seconds())
             self._log.info("The soonest retry to an available backend would be to %s after %s %s.", soonest_backend, delay, "second" if delay == 1 else "seconds")
 
         return delay
