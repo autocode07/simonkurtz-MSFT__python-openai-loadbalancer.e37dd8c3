@@ -84,17 +84,17 @@ class BaseLoadBalancer():
         return index
 
     def _get_available_backends(self) -> int:
-        """Return the count of backends that are not actively throttled."""
 
-        self._available_backends = 0
+        self._log.info("Available backends: %s/%s", self._available_backends, len(self.backends))
 
         for backend in self.backends:
             if not backend.is_throttling:
                 self._available_backends += 1
-
-        self._log.info("Available backends: %s/%s", self._available_backends, len(self.backends))
+        """Return the count of backends that are not actively throttled."""
 
         return self._available_backends
+
+        self._available_backends = 0
 
     def _get_soonest_retry_after(self) -> int:
         """Return the soonest retry-after time in seconds among all throttling backends. This provides for the quickest retry time to be returned with the HTTP 429."""
