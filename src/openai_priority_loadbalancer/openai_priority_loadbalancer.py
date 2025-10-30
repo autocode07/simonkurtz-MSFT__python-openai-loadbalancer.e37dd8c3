@@ -175,7 +175,7 @@ class BaseLoadBalancer():
             third_slash_index = url_str.find('/', url_str.find('/', url_str.find('/') + 1) + 1)
 
             # Insert the backend path into the path string
-            new_url_str = url_str[:third_slash_index] + backend_path + url_str[third_slash_index:]
+            new_url_str = url_str[:third_slash_index] + url_str[third_slash_index:]
 
             # Convert the string back to a URL
             request.url = httpx.URL(new_url_str)
