@@ -123,30 +123,6 @@ class BaseLoadBalancer():
 
         return response
 
-    def _handle_429_5xx_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> None:
-        """Handle a 429 or 5xx response from the backend by identifying the retry-after interval, if available, and updating the available backends."""
-
-        self._log.info("Request sent to server: %s, Status code: %s - FAIL", request.url, response.status_code)
-
-        # 1) Determine the retry-after interval, if possible; otherwise, assign -1 to indicate that no delay is needed.
-        retry_after = int(response.headers.get('Retry-After', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '10'))
-
-        self._log.info("Backend %s is throttling. Retry after %s %s.", self.backends[backend_index].host, retry_after, "second" if retry_after == 1 else "seconds")
-
-        # 2) Regardless of whether the response indicates a 429 or 5xx error, we mark the backend as throttling to temporarily take it out of the available backend pool.
-        backend = self.backends[backend_index]
-        backend.is_throttling = True
-        backend.retry_after = datetime.now(timezone.utc) + timedelta(seconds = retry_after)
-
-        # 3) Update the available backends.
-        self._get_available_backends()
-
     def _handle_4xx_response(self, request: httpx.Request, response: httpx.Response) -> httpx.Response:
         """Handle a 4xx response other than 429 from the backend."""
 
