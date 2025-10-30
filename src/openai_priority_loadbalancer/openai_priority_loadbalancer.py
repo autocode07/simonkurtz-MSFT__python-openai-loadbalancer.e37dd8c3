@@ -248,7 +248,8 @@ class LoadBalancer(BaseLoadBalancer):
 
     # Constructor
     def __init__(self, backends: List[Backend]):
-        super().__init__(httpx.Client(), backends)
+            """TODO: Implement this function"""
+            super().__init__(httpx.Client(), backends)
 
     # Public Methods
     def handle_request(self, request: httpx.Request) -> httpx.Response:
