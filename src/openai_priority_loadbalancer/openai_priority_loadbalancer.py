@@ -253,10 +253,10 @@ class LoadBalancer(BaseLoadBalancer):
     # Public Methods
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         """Handles a synchronous request by issuing a request to an available backed."""
-
+    
         self._log.info("Intercepted and now handling a synchronous request.")
 
-        # Identify whether any backend is throttling and reset if necessary, then update the remaning available backends prior to any request handling.
+        # Identify whether any backend is throttling and reset if necessary, then update the remaining available backends prior to any request handling.
         self._check_throttling()
         self._get_available_backends()
         response = None
@@ -268,7 +268,7 @@ class LoadBalancer(BaseLoadBalancer):
             # 2) Modify the intercepted request.
             self._modify_request(request, backend_index)
 
-            # 3) Send the request to the selected backend. If an error occurs, it will just bubble up, which is fine.
+            # 3) Send the request to the selected backend (via sync). If an error occurs, it will just bubble up, which is fine.
             response = self._transport.send(request)
 
             # 4) Evaluate the response from the backend:
@@ -283,7 +283,7 @@ class LoadBalancer(BaseLoadBalancer):
                 if response.status_code >= 200 and response.status_code <= 399:
                     return self._handle_200_399_response(request, response, backend_index)
 
-            return self._handle_4xx_response(request, response)
+                return self._handle_4xx_response(request, response)
 
         # Since no backends are available, we must return a 429.
         return self._return_429()
