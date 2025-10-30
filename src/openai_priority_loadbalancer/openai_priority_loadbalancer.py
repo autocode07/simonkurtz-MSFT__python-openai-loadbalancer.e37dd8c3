@@ -243,7 +243,7 @@ class AsyncLoadBalancer(BaseLoadBalancer):
         # Since no backends are available, we must return a 429.
         return self._return_429()
 
-class LoadBalancer(BaseLoadBalancer):
+class LoadBalancer():
     """Synchronous Load Balancer class based on BaseLoadBalancer"""
 
     # Constructor
