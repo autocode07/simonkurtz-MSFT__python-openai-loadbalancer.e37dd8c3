@@ -28,74 +28,6 @@ class Backend:
 class BaseLoadBalancer():
     """Logically abstracts the BaseLoadBalancer class which should be inherited by the synchronous and asynchronous load balancer classes."""
 
-    # Constructor
-    def __init__(self, transport: httpx.BaseTransport, backends: List[Backend]):
-        # Public instance variables
-        self.backends = backends
-
-        # "Private" instance variables
-        self._backend_index = -1
-        self._log = logging.getLogger("openai-priority-loadbalancer")     # https://www.loggly.com/ultimate-guide/python-logging-basics/
-        self._available_backends = 1
-        self._transport = transport
-
-    # "Protected" Methods
-    def _check_throttling(self) -> None:
-        """Check if any backend is throttling and reset if necessary."""
-
-        min_datetime = datetime(MINYEAR, 1, 1, tzinfo = timezone.utc)
-
-        for backend in self.backends:
-            if backend.is_throttling and datetime.now(timezone.utc) >= backend.retry_after:
-                backend.is_throttling = False
-                backend.retry_after = min_datetime
-                self._log.info("Backend %s is no longer throttling.", backend.host)
-
-    def _get_backend_index(self) -> int:
-        """Return a backend list index of a highest-priority available backend to be used. If no backend is available, -1 will be returned."""
-
-        selected_priority = float('inf')
-        available_backends: List[int] = []      # This is a list of indices of available backends
-        index = -1
-
-        # 1) Evaluate all defined backends for availability and priority, leaving only the highest-priority available backends from which to select an index.
-        for i, backend in enumerate(self.backends):
-            if not backend.is_throttling:
-                backend_priority = backend.priority
-
-                # If a backend has a (logically) higher priority (1 would be logically higher than 2, etc.), we select that priority, clear the available
-                # backends index list which contains lower-priority backend indices thus far, then add the higher-priority backend(s) index to the list.
-                if backend_priority < selected_priority:
-                    selected_priority = backend_priority
-                    available_backends.clear()
-                    available_backends.append(i)
-                elif backend_priority == selected_priority:
-                    available_backends.append(i)
-
-        # 2) Out of the available backends indices, select a random index to use.
-        if len(available_backends) > 0:
-            # Since this code is very likely being called from multiple python instances with multiple workers in parallel executions, there's no way to distribute requests
-            # uniformly across all Azure OpenAI instances. Doing so would require a centralized service, cache, etc. to keep track of a common backends list, but that would
-            # also imply a locking mechanism for updates, which would immediately inhibit the performance benefits of the load balancer. This is why this is more of a
-            # pseudo load-balancer. Therefore, we'll just randomize across the available backends.
-            index = random.choice(available_backends)
-
-        # If there are no available backends, None will be returned to indicate that nothing is available (and that we consequently need to bail by returning an HTTP 429).
-        return index
-
-    def _get_available_backends(self) -> int:
-        """Return the count of backends that are not actively throttled."""
-
-        self._available_backends = 0
-
-        for backend in self.backends:
-            if not backend.is_throttling:
-                self._available_backends += 1
-
-        self._log.info("Available backends: %s/%s", self._available_backends, len(self.backends))
-
-        return self._available_backends
-
     def _get_soonest_retry_after(self) -> int:
         """Return the soonest retry-after time in seconds among all throttling backends. This provides for the quickest retry time to be returned with the HTTP 429."""
 
@@ -114,38 +46,6 @@ class BaseLoadBalancer():
             self._log.info("The soonest retry to an available backend would be to %s after %s %s.", soonest_backend, delay, "second" if delay == 1 else "seconds")
 
         return delay
-
-    def _handle_200_399_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> httpx.Response:
-        """Handle a successful response from the backend."""
-
-        self._log.info("Request sent to server: %s, Status code: %s", request.url, response.status_code)
-        self.backends[backend_index].successful_call_count += 1
-
-        return response
-
-    def _handle_429_5xx_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> None:
-        """Handle a 429 or 5xx response from the backend by identifying the retry-after interval, if available, and updating the available backends."""
-
-        self._log.info("Request sent to server: %s, Status code: %s - FAIL", request.url, response.status_code)
-
-        # 1) Determine the retry-after interval, if possible; otherwise, assign -1 to indicate that no delay is needed.
-        retry_after = int(response.headers.get('Retry-After', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '10'))
-
-        self._log.info("Backend %s is throttling. Retry after %s %s.", self.backends[backend_index].host, retry_after, "second" if retry_after == 1 else "seconds")
-
-        # 2) Regardless of whether the response indicates a 429 or 5xx error, we mark the backend as throttling to temporarily take it out of the available backend pool.
-        backend = self.backends[backend_index]
-        backend.is_throttling = True
-        backend.retry_after = datetime.now(timezone.utc) + timedelta(seconds = retry_after)
-
-        # 3) Update the available backends.
-        self._get_available_backends()
 
     def _handle_4xx_response(self, request: httpx.Request, response: httpx.Response) -> httpx.Response:
         """Handle a 4xx response other than 429 from the backend."""
@@ -189,6 +89,25 @@ class BaseLoadBalancer():
         else:
             self._log.debug("URL = [%s]; host header = [%s]", request.url, request.headers['host'])
 
+    # Constructor
+    def __init__(self, transport: httpx.BaseTransport, backends: List[Backend]):
+        # Public instance variables
+        self.backends = backends
+
+        # "Private" instance variables
+        self._backend_index = -1
+        self._log = logging.getLogger("openai-priority-loadbalancer")     # https://www.loggly.com/ultimate-guide/python-logging-basics/
+        self._available_backends = 1
+        self._transport = transport
+
+    def _handle_200_399_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> httpx.Response:
+        """Handle a successful response from the backend."""
+
+        self._log.info("Request sent to server: %s, Status code: %s", request.url, response.status_code)
+        self.backends[backend_index].successful_call_count += 1
+
+        return response
+
     def _return_429(self) -> httpx.Response:
         """Return an HTTP 429 response with a Retry-After header value. This is returned to the caller of this load balancer when no backends are available."""
 
@@ -197,6 +116,87 @@ class BaseLoadBalancer():
         self._log.info("Returning HTTP 429 with Retry-After header value of %s %s.", retry_after, "second" if retry_after == "1" else "seconds")
 
         return httpx.Response(429, content = '', headers={'Retry-After': retry_after})
+
+    # "Protected" Methods
+    def _check_throttling(self) -> None:
+        """Check if any backend is throttling and reset if necessary."""
+
+        min_datetime = datetime(MINYEAR, 1, 1, tzinfo = timezone.utc)
+
+        for backend in self.backends:
+            if backend.is_throttling and datetime.now(timezone.utc) >= backend.retry_after:
+                backend.is_throttling = False
+                backend.retry_after = min_datetime
+                self._log.info("Backend %s is no longer throttling.", backend.host)
+
+    def _get_available_backends(self) -> int:
+        """Return the count of backends that are not actively throttled."""
+
+        self._available_backends = 0
+
+        for backend in self.backends:
+            if not backend.is_throttling:
+                self._available_backends += 1
+
+        self._log.info("Available backends: %s/%s", self._available_backends, len(self.backends))
+
+        return self._available_backends
+
+    def _get_backend_index(self) -> int:
+        """Return a backend list index of a highest-priority available backend to be used. If no backend is available, -1 will be returned."""
+
+        selected_priority = float('inf')
+        available_backends: List[int] = []      # This is a list of indices of available backends
+        index = -1
+
+        # 1) Evaluate all defined backends for availability and priority, leaving only the highest-priority available backends from which to select an index.
+        for i, backend in enumerate(self.backends):
+            if not backend.is_throttling:
+                backend_priority = backend.priority
+
+                # If a backend has a (logically) higher priority (1 would be logically higher than 2, etc.), we select that priority, clear the available
+                # backends index list which contains lower-priority backend indices thus far, then add the higher-priority backend(s) index to the list.
+                if backend_priority < selected_priority:
+                    selected_priority = backend_priority
+                    available_backends.clear()
+                    available_backends.append(i)
+                elif backend_priority == selected_priority:
+                    available_backends.append(i)
+
+        # 2) Out of the available backends indices, select a random index to use.
+        if len(available_backends) > 0:
+            # Since this code is very likely being called from multiple python instances with multiple workers in parallel executions, there's no way to distribute requests
+            # uniformly across all Azure OpenAI instances. Doing so would require a centralized service, cache, etc. to keep track of a common backends list, but that would
+            # also imply a locking mechanism for updates, which would immediately inhibit the performance benefits of the load balancer. This is why this is more of a
+            # pseudo load-balancer. Therefore, we'll just randomize across the available backends.
+            index = random.choice(available_backends)
+
+        # If there are no available backends, None will be returned to indicate that nothing is available (and that we consequently need to bail by returning an HTTP 429).
+        return index
+
+    def _handle_429_5xx_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> None:
+        """Handle a 429 or 5xx response from the backend by identifying the retry-after interval, if available, and updating the available backends."""
+
+        self._log.info("Request sent to server: %s, Status code: %s - FAIL", request.url, response.status_code)
+
+        # 1) Determine the retry-after interval, if possible; otherwise, assign -1 to indicate that no delay is needed.
+        retry_after = int(response.headers.get('Retry-After', '-1'))
+
+        if retry_after == -1:
+            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '-1'))
+
+        if retry_after == -1:
+            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '10'))
+
+        self._log.info("Backend %s is throttling. Retry after %s %s.", self.backends[backend_index].host, retry_after, "second" if retry_after == 1 else "seconds")
+
+        # 2) Regardless of whether the response indicates a 429 or 5xx error, we mark the backend as throttling to temporarily take it out of the available backend pool.
+        backend = self.backends[backend_index]
+        backend.is_throttling = True
+        backend.retry_after = datetime.now(timezone.utc) + timedelta(seconds = retry_after)
+
+        # 3) Update the available backends.
+        self._get_available_backends()
 
 class AsyncLoadBalancer(BaseLoadBalancer):
     """Asynchronous Load Balancer class based on BaseLoadBalancer"""
