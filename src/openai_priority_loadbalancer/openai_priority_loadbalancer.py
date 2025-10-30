@@ -125,26 +125,49 @@ class BaseLoadBalancer():
 
     def _handle_429_5xx_response(self, request: httpx.Request, response: httpx.Response, backend_index: int) -> None:
         """Handle a 429 or 5xx response from the backend by identifying the retry-after interval, if available, and updating the available backends."""
+    
+        # Log the error response details
+        self._log.warning(
+            "Request sent to server: %s, Status code: %s - Backend throttled/error", 
+            request.url, 
+            response.status_code
+        )
 
-        self._log.info("Request sent to server: %s, Status code: %s - FAIL", request.url, response.status_code)
-
-        # 1) Determine the retry-after interval, if possible; otherwise, assign -1 to indicate that no delay is needed.
-        retry_after = int(response.headers.get('Retry-After', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '-1'))
-
-        if retry_after == -1:
-            retry_after = int(response.headers.get('x-ratelimit-reset-requests', '10'))
-
-        self._log.info("Backend %s is throttling. Retry after %s %s.", self.backends[backend_index].host, retry_after, "second" if retry_after == 1 else "seconds")
-
-        # 2) Regardless of whether the response indicates a 429 or 5xx error, we mark the backend as throttling to temporarily take it out of the available backend pool.
+        # Get the current backend
         backend = self.backends[backend_index]
-        backend.is_throttling = True
-        backend.retry_after = datetime.now(timezone.utc) + timedelta(seconds = retry_after)
 
-        # 3) Update the available backends.
+        # Mark the current backend as throttling
+        backend.is_throttling = True
+
+        # Determine retry-after time
+        retry_after_header = response.headers.get('Retry-After')
+        now = datetime.now(timezone.utc)
+
+        if retry_after_header:
+            try:
+                # If Retry-After is a number of seconds
+                retry_seconds = int(retry_after_header)
+                backend.retry_after = now + timedelta(seconds=retry_seconds)
+            except ValueError:
+                try:
+                    # If Retry-After is a HTTP date
+                    retry_date = datetime.strptime(retry_after_header, '%a, %d %b %Y %H:%M:%S GMT').replace(tzinfo=timezone.utc)
+                    backend.retry_after = retry_date
+                except ValueError:
+                    # If parsing fails, use a default backoff
+                    backend.retry_after = now + timedelta(seconds=30)
+        else:
+            # Use a default backoff if no Retry-After header is present
+            backend.retry_after = now + timedelta(seconds=30)
+
+        # Log the retry-after time
+        self._log.info(
+            "Backend %s will be throttled until %s", 
+            backend.host, 
+            backend.retry_after
+        )
+
+        # Update available backends
         self._get_available_backends()
 
     def _handle_4xx_response(self, request: httpx.Request, response: httpx.Response) -> httpx.Response:
